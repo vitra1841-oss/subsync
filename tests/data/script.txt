@@ -1,0 +1,11 @@
+Đây là Remotion, một framework cho phép tạo video hoàn toàn từ code.
+Nó có thể tạo animation chữ kiểu typography, từng từ xuất hiện đúng nhịp, đúng cảm xúc.
+Có thể tạo audiogram, sóng âm thanh nhảy theo giọng nói cho clip podcast hoặc video có tiếng.
+Có thể tạo music visualization, hình ảnh phản ứng trực tiếp theo nhịp nhạc.
+Có thể tạo caption tự động kiểu TikTok, chữ bật ra từng từ đúng lúc người nói.
+Thậm chí render được cả hình khối 3D chuyển động ngay bên trong video.
+Vậy sau khi cài xong thì dùng như thế nào? Toàn bộ nội dung video được viết trong file Composition.
+Xong rồi đăng ký nó vào file Root.tsx, Remotion sẽ nhận ra ngay trong Studio.
+Bạn cũng không cần biết code. Chỉ cần miêu tả bằng tiếng Việt thông thường.
+Các coding agent như Claude hoặc Cursor tự viết toàn bộ Composition cho bạn.
+Đó chính là cách tạo video hoàn toàn bằng ngôn ngữ tự nhiên.

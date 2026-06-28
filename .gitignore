@@ -1,0 +1,37 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# PyInstaller output
+dist/
+build/
+
+# Huggingface / model cache
+.subsync/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Temp files
+*.tmp
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Test files
+tests/output/
+*.wav
+*.mov
+*.srt
+*.ass
