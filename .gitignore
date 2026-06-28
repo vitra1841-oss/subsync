@@ -35,3 +35,5 @@ tests/output/
 *.mov
 *.srt
 *.ass
+
+bin/ffmpeg.exe
