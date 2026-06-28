@@ -4,7 +4,7 @@ Công cụ tạo phụ đề tự động bằng AI, sử dụng [faster-whisper
 
 Upload file video hoặc audio → nhận phụ đề trong vài giây.
 
-<video src="assets/demo/demo.mp4" autoplay loop muted playsinline width="800"></video>
+![Demo](assets/demo/demo.gif)
 
 ## Giao diện
 

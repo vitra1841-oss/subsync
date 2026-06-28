@@ -4,7 +4,7 @@ AI-powered subtitle generator built with [faster-whisper](https://github.com/SYS
 
 Upload a video or audio file → get subtitles in seconds.
 
-<video src="assets/demo/demo.mp4" autoplay loop muted playsinline width="800"></video>
+![Demo](assets/demo/demo.gif)
 
 ## Screenshots
 
