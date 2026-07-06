@@ -1,5 +1,7 @@
 import os
 import subprocess
+import tempfile
+import shutil
 from PIL import Image, ImageDraw, ImageFont
 from .export import build_captions
 from .presets import get_font_path
@@ -19,7 +21,6 @@ def _load_font(font_path: str, font_size: int):
     try:
         return ImageFont.truetype(font_path, font_size)
     except (OSError, IOError):
-        print(f"Warning: font '{font_path}' not found, using default")
         return ImageFont.load_default()
 
 
@@ -104,108 +105,164 @@ def render_webm(
     fill_rgba = _hex_to_rgba(primary_color, alpha=255)
     outline_rgba = _hex_to_rgba(outline_color, alpha=255)
 
-    print(f"[render_webm] primary={primary_color} -> rgba{fill_rgba}")
-    print(f"[render_webm] highlight={highlight_color} -> rgba{_hex_to_rgba(highlight_color)}")
-    print(f"[render_webm] outline={outline_color} -> rgba{outline_rgba}")
-    print(f"[render_webm] bg_color={bg_color} -> rgba{_hex_to_rgba(bg_color, alpha=bg_opacity) if bg_enabled else 'disabled'}")
+    # Build timeline states (unique visual states)
+    states = []
+    # Helper to append non-zero-length state
+    def _append_state(slist, start, end, **kwargs):
+        if end is None or end <= start:
+            return
+        entry = {"start": start, "end": end}
+        entry.update(kwargs)
+        slist.append(entry)
 
-    kwargs = {}
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    proc = subprocess.Popen(
-        [_ffmpeg_bin(), "-f", "rawvideo", "-vcodec", "rawvideo",
-         "-s", f"{RENDER_WIDTH}x{STRIP_HEIGHT}", "-pix_fmt", "rgba",
-         "-r", str(RENDER_FPS), "-i", "pipe:0", "-c:v", "qtrle",
-         "-y", output_path],
-        stdin=subprocess.PIPE,
-        **kwargs,
-    )
+    if display_mode == "word":
+        cursor = 0.0
+        for w in words:
+            if w["start"] > cursor:
+                _append_state(states, cursor, w["start"], word=None)
+            _append_state(states, w["start"], w["end"], word=w)
+            cursor = max(cursor, w["end"])
+        if cursor < total_duration:
+            _append_state(states, cursor, total_duration, word=None)
+    else:
+        # captions was computed earlier
+        cursor = 0.0
+        for ci, cap in enumerate(captions):
+            if cap["start"] > cursor:
+                _append_state(states, cursor, cap["start"], cap=None, active_idx=None)
+            words_in_cap = cap.get("words", [])
+            # initial unhighlighted segment inside caption
+            if words_in_cap:
+                first_w = words_in_cap[0]
+                if cap["start"] < first_w["start"]:
+                    _append_state(states, cap["start"], first_w["start"], cap=cap, active_idx=None)
+                for wi, w in enumerate(words_in_cap):
+                    next_start = words_in_cap[wi + 1]["start"] if wi + 1 < len(words_in_cap) else cap["end"]
+                    _append_state(states, w["start"], next_start, cap=cap, active_idx=wi)
+            else:
+                _append_state(states, cap["start"], cap["end"], cap=cap, active_idx=None)
+            cursor = max(cursor, cap["end"])
+        if cursor < total_duration:
+            _append_state(states, cursor, total_duration, cap=None, active_idx=None)
 
-    for frame_idx in range(total_frames):
-        t = frame_idx / RENDER_FPS
-        img = Image.new("RGBA", (RENDER_WIDTH, STRIP_HEIGHT), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
+    
 
-        if display_mode == "word":
-            active_word = None
-            for w in words:
-                if w["start"] <= t < w["end"]:
-                    active_word = w
-                    break
-            if active_word:
-                word_text = active_word["word"]
-                bbox = draw.textbbox((0, 0), word_text, font=font)
-                text_w = bbox[2] - bbox[0]
-                x = (RENDER_WIDTH - text_w) // 2
-                y = STRIP_PADDING - min(bbox[1], 0)
+    # Create temp dir and render one PNG per unique state
+    temp_dir = tempfile.mkdtemp()
+    try:
+        png_paths = []
+        blank_png_path = None
+        total_states = len(states)
+        for idx, st in enumerate(states):
+            is_gap = False
+            if display_mode == "word":
+                is_gap = (st.get("word") is None)
+            else:
+                is_gap = (st.get("cap") is None)
 
-                if bg_enabled:
-                    wb = draw.textbbox((x, y), word_text, font=font)
-                    word_w = wb[2] - wb[0]
-                    word_h = wb[3] - wb[1]
-                    bg_rgba = _hex_to_rgba(bg_color, alpha=bg_opacity)
-                    draw.rounded_rectangle(
-                        [wb[0] - 8, wb[1] - 4, wb[0] + word_w + 8, wb[1] + word_h + 4],
-                        radius=bg_radius,
-                        fill=bg_rgba,
-                    )
+            # Decide PNG path. For the first encountered gap, render blank into its state filename and reuse.
+            png_name = f"frame_{idx:04d}.png"
+            png_path = os.path.join(temp_dir, png_name)
 
-                _draw_text_with_outline(
-                    draw, word_text, x, y,
-                    font, fill_rgba, outline_rgba, int(outline_width),
-                )
-        else:
-            active_cap = None
-            for cap in captions:
-                if cap["start"] <= t < cap["end"]:
-                    active_cap = cap
-                    break
+            if is_gap:
+                if blank_png_path is None:
+                    # render transparent blank
+                    img = Image.new("RGBA", (RENDER_WIDTH, STRIP_HEIGHT), (0, 0, 0, 0))
+                    img.save(png_path, "PNG")
+                    blank_png_path = png_path
+                else:
+                    png_path = blank_png_path
+            else:
+                img = Image.new("RGBA", (RENDER_WIDTH, STRIP_HEIGHT), (0, 0, 0, 0))
+                draw = ImageDraw.Draw(img)
+                if display_mode == "word":
+                    w = st["word"]
+                    word_text = w["word"]
+                    bbox = draw.textbbox((0, 0), word_text, font=font)
+                    text_w = bbox[2] - bbox[0]
+                    x = (RENDER_WIDTH - text_w) // 2
+                    y = STRIP_PADDING - min(bbox[1], 0)
 
-            if active_cap:
-                active_idx = None
-                for wi, w in enumerate(active_cap["words"]):
-                    if w["start"] <= t < w["end"]:
-                        active_idx = wi
-                        break
-                if active_idx is None:
-                    for wi, w in enumerate(active_cap["words"]):
-                        if t >= w["start"]:
-                            active_idx = wi
-
-                full_text = " ".join(w["word"] for w in active_cap["words"])
-                bbox   = draw.textbbox((0, 0), full_text, font=font)
-                text_w = bbox[2] - bbox[0]
-                x      = (RENDER_WIDTH - text_w) // 2
-                y      = STRIP_PADDING - min(bbox[1], 0)
-
-                cursor_x = x
-                for wi, w in enumerate(active_cap["words"]):
-                    is_last   = (wi == len(active_cap["words"]) - 1)
-                    word_text = w["word"] if is_last else w["word"] + " "
-                    is_active = (wi == active_idx)
-                    word_color = _hex_to_rgba(highlight_color, alpha=255) if is_active else fill_rgba
-
-                    wb     = draw.textbbox((cursor_x, y), word_text, font=font)
-                    word_w = wb[2] - wb[0]
-                    word_h = wb[3] - wb[1]
-
-                    if bg_enabled and is_active:
+                    if bg_enabled:
+                        wb = draw.textbbox((x, y), word_text, font=font)
+                        word_w = wb[2] - wb[0]
+                        word_h = wb[3] - wb[1]
                         bg_rgba = _hex_to_rgba(bg_color, alpha=bg_opacity)
-                        _draw_bg_pill(draw, wb[0], wb[1], word_w, word_h, bg_radius, bg_rgba)
+                        draw.rounded_rectangle(
+                            [wb[0] - 8, wb[1] - 4, wb[0] + word_w + 8, wb[1] + word_h + 4],
+                            radius=bg_radius,
+                            fill=bg_rgba,
+                        )
 
                     _draw_text_with_outline(
-                        draw, word_text, cursor_x, y,
-                        font, word_color, outline_rgba, int(outline_width),
+                        draw, word_text, x, y,
+                        font, fill_rgba, outline_rgba, int(outline_width),
                     )
-                    cursor_x += word_w
+                else:
+                    cap = st.get("cap")
+                    active_idx = st.get("active_idx")
+                    if cap:
+                        full_text = " ".join(w["word"] for w in cap["words"])
+                        bbox = draw.textbbox((0, 0), full_text, font=font)
+                        text_w = bbox[2] - bbox[0]
+                        x = (RENDER_WIDTH - text_w) // 2
+                        y = STRIP_PADDING - min(bbox[1], 0)
 
-        proc.stdin.write(img.tobytes())
+                        cursor_x = x
+                        for wi, w in enumerate(cap["words"]):
+                            is_last = (wi == len(cap["words"]) - 1)
+                            word_text = w["word"] if is_last else w["word"] + " "
+                            is_active = (wi == active_idx)
+                            word_color = _hex_to_rgba(highlight_color, alpha=255) if is_active else fill_rgba
 
-        if progress_callback and frame_idx % 30 == 0:
-            pct = frame_idx / total_frames
-            progress_callback(f"Rendering frame {frame_idx}/{total_frames}", pct)
+                            wb = draw.textbbox((cursor_x, y), word_text, font=font)
+                            word_w = wb[2] - wb[0]
+                            word_h = wb[3] - wb[1]
 
-    proc.stdin.close()
-    proc.wait()
+                            if bg_enabled and is_active:
+                                bg_rgba = _hex_to_rgba(bg_color, alpha=bg_opacity)
+                                _draw_bg_pill(draw, wb[0], wb[1], word_w, word_h, bg_radius, bg_rgba)
+
+                            _draw_text_with_outline(
+                                draw, word_text, cursor_x, y,
+                                font, word_color, outline_rgba, int(outline_width),
+                            )
+                            cursor_x += word_w
+
+                img.save(png_path, "PNG")
+
+            png_paths.append(png_path)
+
+            # progress callback after each unique frame render
+            if progress_callback:
+                pct = (idx + 1) / max(1, total_states)
+                progress_callback(f"Rendering unique frame {idx + 1}/{total_states}", pct)
+
+        # Build concat.txt
+        concat_path = os.path.join(temp_dir, "concat.txt")
+        with open(concat_path, "w", encoding="utf-8") as cf:
+            for st, p in zip(states, png_paths):
+                raw_duration = st["end"] - st["start"]
+                n_frames = max(1, round(raw_duration * RENDER_FPS))
+                duration = n_frames / RENDER_FPS
+                safe_p = p.replace("\\", "/")
+                cf.write(f"file '{safe_p}'\n")
+                cf.write(f"duration {duration:.6f}\n")
+            if png_paths:
+                last = png_paths[-1].replace("\\", "/")
+                cf.write(f"file '{last}'\n")
+
+        # Run ffmpeg with concat demuxer
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        cmd = [_ffmpeg_bin(), "-f", "concat", "-safe", "0", "-i", concat_path, "-r", str(RENDER_FPS), "-c:v", "qtrle", "-y", output_path]
+        subprocess.check_call(cmd, **kwargs)
+
+    finally:
+        try:
+            shutil.rmtree(temp_dir)
+        except Exception:
+            pass
 
     return output_path

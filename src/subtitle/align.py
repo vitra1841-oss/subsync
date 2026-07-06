@@ -114,8 +114,6 @@ def align_script_to_whisper(
     pairs.reverse()
 
     match_count = sum(1 for p in pairs if p["wh_word"] is not None)
-    print(f"  NW alignment: {n} script ↔ {m} Whisper → {match_count} matched, "
-          f"{n - match_count} unmatched")
 
     return _interpolate_timing(pairs, wh_words)
 

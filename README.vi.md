@@ -45,6 +45,16 @@ python dev.py
 
 Mở `http://localhost:5173` trên trình duyệt.
 
+**Tăng tốc bằng GPU (tùy chọn)**
+
+Nếu máy có GPU NVIDIA, cài thêm thư viện CUDA để transcribe nhanh hơn:
+
+```
+pip install -r requirements-cuda.txt
+```
+
+> ⚠️ Bước này tải ~1.4GB thư viện runtime của NVIDIA. Bỏ qua nếu muốn chạy bằng CPU.
+
 ## Tech stack
 
 - Backend: FastAPI + faster-whisper

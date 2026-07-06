@@ -14,16 +14,15 @@ const SAMPLE_WORDS = ["chữ", "kiểu", "typography", "đẹp"]
 const API = "http://127.0.0.1:8000/api"
 const FORMATS = ["MOV", "SRT", "ASS"]
 const MODELS  = [
-  { value: "small",    label: "Small    — nhanh nhất, nhẹ nhất (800MB RAM), khuyên dùng" },
-  { value: "medium",   label: "Medium   — chậm hơn 30% (2.1GB RAM), chính xác 90%" },
-  { value: "large-v3", label: "Large-v3 — chậm nhất, nặng nhất (5GB RAM), độ chính xác 95%, dùng cho chế độ không script" },
+  { value: "small",            label: "Small  —  nhanh, nhẹ | RAM: ~1GB | VRAM: ~500MB" },
+  { value: "large-v3-turbo",  label: "Large Turbo  —  chính xác nhất, khuyên dùng | RAM: ~3GB | VRAM: ~1.6GB" },
 ]
 
 function App() {
   const [audioFile, setAudioFile] = useState(null)
   const [scriptText, setScriptText] = useState("")
   const [hasScript, setHasScript] = useState(true)
-  const [modelSize, setModelSize] = useState("small")
+  const [modelSize, setModelSize] = useState("large-v3-turbo")
   const [outputFormat, setOutputFormat] = useState("MOV")
 
   const [presets, setPresets] = useState([])
@@ -42,6 +41,7 @@ function App() {
   const [uploadedFont, setUploadedFont] = useState(null)
   const [displayMode, setDisplayMode] = useState("chunk")
   const [darkMode, setDarkMode] = useState(true)
+  const [device, setDevice] = useState("cpu")
 
   const [customPresets, setCustomPresets] = useState([])
   const [showSaveInput, setShowSaveInput] = useState(false)
@@ -62,6 +62,11 @@ function App() {
     axios.get(`${API}/presets`).then(res => {
       setPresets(res.data.presets)
       setFonts(res.data.fonts)
+    }).catch(() => {})
+
+    // fetch device info
+    axios.get(`${API}/device`).then(res => {
+      if (res && res.data && res.data.device) setDevice(res.data.device)
     }).catch(() => {})
   }, [])
 
@@ -464,7 +469,7 @@ function App() {
               />
             ) : (
               <div className="bg-amber-400/10 border border-amber-400/30 rounded-lg px-4 py-3 text-sm text-amber-300">
-                Không có script: chất lượng giảm đáng kể, nên dùng model Large
+                Không có script: chất lượng giảm đáng kể. Khuyên dùng Large Turbo để bù chất lượng.
               </div>
             )}
           </div>
@@ -748,6 +753,13 @@ function App() {
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
               </select>
+              <div className="ml-2 flex items-center">
+                {device === "cuda" ? (
+                  <span className="text-xs px-2 py-1 rounded bg-green-500 text-black font-medium">GPU</span>
+                ) : (
+                  <span className="text-xs px-2 py-1 rounded bg-gray-600 text-white font-medium">CPU</span>
+                )}
+              </div>
             </div>
 
             <button
@@ -790,23 +802,21 @@ function App() {
             <button
               onClick={async () => {
                 try {
-                  const isPywebview = typeof window.pywebview !== "undefined"
-                  if (isPywebview) {
-                    const taskId = downloadUrl.split("/").pop()
+                  const taskId = downloadUrl.split("/").pop()
+                  const url = `http://localhost:8000/api/generate/download/${taskId}`
+
+                  if (window.pywebview !== undefined) {
                     const res = await fetch(`${API}/generate/save/${taskId}`)
                     const data = await res.json()
-                    if (data.error) setError("Không thể lưu file: " + data.error)
+                    if (data.cancelled) return
+                    if (data.error) alert("Lỗi: " + data.error)
                   } else {
-                    const res = await fetch(downloadUrl)
-                    const blob = await res.blob()
-                    const url = URL.createObjectURL(blob)
                     const a = document.createElement("a")
                     a.href = url
                     a.download = downloadName
                     document.body.appendChild(a)
                     a.click()
                     document.body.removeChild(a)
-                    URL.revokeObjectURL(url)
                   }
                 } catch {
                   setError("Không thể tải file")

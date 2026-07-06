@@ -45,6 +45,16 @@ python dev.py
 
 Open `http://localhost:5173` in your browser.
 
+**GPU acceleration (optional)**
+
+If your machine has an NVIDIA GPU, install the CUDA libraries for faster transcription:
+
+```
+pip install -r requirements-cuda.txt
+```
+
+> ⚠️ This downloads ~1.4GB of NVIDIA runtime libraries. Skip this step to run on CPU only.
+
 ## Tech stack
 
 - Backend: FastAPI + faster-whisper

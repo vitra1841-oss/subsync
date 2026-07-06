@@ -9,9 +9,9 @@ a = Analysis(
     pathex=['.'],
     binaries=[],
     datas=[
-        ('frontend/dist', 'frontend/dist'),   # React build
-        ('assets', 'assets'),                  # assets khác nếu có
-        ('src', 'src'),                        # source Python
+        ('frontend/dist', 'frontend/dist'),
+        ('assets', 'assets'),
+        ('src', 'src'),
         ('bin', 'bin'),
     ],
     hiddenimports=[
@@ -28,16 +28,41 @@ a = Analysis(
         'fastapi',
         'multipart',
         'webview',
-        'webview.platforms.winforms',  # Windows
+        'webview.platforms.winforms',
         'clr',
     ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        'gradio',
+        'gradio_client',
+        'pandas',
+        'pydub',
+        'matplotlib',
+        'IPython',
+        'jupyter',
+        'notebook',
+        'pytest',
+        'tkinter',
+        '_tkinter',
+    ],
     cipher=block_cipher,
     noarchive=False,
 )
+
+# ── Filter datas — chỉ bỏ file rác rõ ràng ──────────────────────────────────
+EXCLUDE_DATA_PATTERNS = [
+    'demo.gif',
+    'demo.mp4',
+    '__pycache__',
+]
+
+def should_exclude_data(src):
+    src_lower = src.lower()
+    return any(pat.lower() in src_lower for pat in EXCLUDE_DATA_PATTERNS)
+
+a.datas = [d for d in a.datas if not should_exclude_data(d[0])]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
@@ -51,7 +76,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,          # Không hiện terminal
+    console=False,
 )
 
 coll = COLLECT(

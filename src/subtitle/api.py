@@ -89,23 +89,60 @@ def _run_pipeline(task_id: str, params: dict):
         else:
             audio_path = params["audio_path"]
 
-        # Check and download model before running whisper
+        # ── Pre-flight: check what needs downloading before showing any message ──
+        MODEL_REPOS = {
+            "small": "Systran/faster-whisper-small",
+            "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        }
         model_size = params["model_size"]
-        model_repo = f"Systran/faster-whisper-{model_size}"
+        model_repo = MODEL_REPOS.get(model_size, f"Systran/faster-whisper-{model_size}")
         cache_dir = os.path.join(os.path.expanduser("~"), ".subsync", "models", "hub")
+
+        need_model = False
+        need_cuda = False
+
+        # HF_HOME đã được set trong app_window.py → dùng default cache
+        # Chỉ cần check file tồn tại thay vì dùng try_to_load_from_cache
+        import glob
+        model_slug = model_repo.replace("/", "--")
+        hub_dir = os.path.join(os.path.expanduser("~"), ".subsync", "models", "hub")
+        pattern = os.path.join(hub_dir, f"models--{model_slug}", "snapshots", "*", "config.json")
+        matches = glob.glob(pattern)
+        need_model = len(matches) == 0
+
         try:
-            from huggingface_hub import try_to_load_from_cache, snapshot_download
-            cached = try_to_load_from_cache(model_repo, "config.json", cache_dir=cache_dir)
-            if cached is None:
-                progress(f"Đang tải model {model_size} lần đầu (có thể mất vài phút)...", 0.02)
-                snapshot_download(repo_id=model_repo, cache_dir=cache_dir)
+            import ctranslate2 as ct2
+            if ct2.get_cuda_device_count() > 0:
+                from .transcribe import _cuda_dlls_installed
+                need_cuda = not _cuda_dlls_installed()
         except Exception:
             pass
 
-        def whisper_cb(msg, pct):
-            progress(msg, 0.02 + pct * 0.53)
+        # ── Download what's needed ───────────────────────────────────────────────
+        current_pct = 0.02
 
-        progress("Đang chạy Whisper...", 0.02)
+        if need_cuda:
+            from .transcribe import _install_cuda_libs, _setup_cuda_dll_paths
+            def cuda_cb(msg, pct):
+                progress(msg, current_pct + pct * 0.10)
+            _install_cuda_libs(progress_callback=cuda_cb)
+            _setup_cuda_dll_paths()
+            current_pct = 0.12
+
+        if need_model:
+            progress(f"Đang tải model {model_size} lần đầu (có thể mất vài phút)...", current_pct)
+            try:
+                from huggingface_hub import snapshot_download
+                snapshot_download(repo_id=model_repo, cache_dir=cache_dir)
+            except Exception:
+                pass
+            current_pct += 0.05
+
+        # ── Whisper ──────────────────────────────────────────────────────────────
+        def whisper_cb(msg, pct):
+            progress(msg, current_pct + pct * (0.55 - current_pct))
+
+        progress("Đang chạy Whisper...", current_pct)
         wh_words, total_duration = transcribe(
             audio_path, model_size=params["model_size"], language="vi",
             progress_callback=whisper_cb,
@@ -203,6 +240,16 @@ def get_presets():
     }
 
 
+@app.get("/api/device")
+def get_device():
+    try:
+        import ctranslate2
+        cuda_available = ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        cuda_available = False
+    return {"device": "cuda" if cuda_available else "cpu"}
+
+
 @app.get("/api/font")
 async def get_font(name: str = Query(...)):
     path = get_font_path(name)
@@ -217,7 +264,7 @@ async def get_font(name: str = Query(...)):
 async def generate(
     audio_file: UploadFile = File(...),
     script_text: str = Form(...),
-    model_size: str = Form("small"),
+    model_size: str = Form("large-v3-turbo"),
     output_format: str = Form("MOV"),
     font_display_name: str = Form("Montserrat (Classic bold)"),
     font_size: int = Form(60),
@@ -337,25 +384,28 @@ async def generate_save(task_id: str):
     if not t or t["status"] != "done" or not t.get("result_path"):
         return JSONResponse({"error": "not ready"}, status_code=404)
 
-    import tkinter as tk
-    from tkinter import filedialog
+    import webview
     import shutil
 
-    root = tk.Tk()
-    root.withdraw()
-    root.wm_attributes("-topmost", True)
-
     ext = os.path.splitext(t["result_path"])[1]
-    save_path = filedialog.asksaveasfilename(
-        defaultextension=ext,
-        initialfile=t["filename"],
-        filetypes=[("All files", "*.*")],
-        parent=root,
+    filename = t["filename"]
+
+    windows = webview.windows
+    if not windows:
+        return JSONResponse({"error": "no window"}, status_code=500)
+
+    save_path = windows[0].create_file_dialog(
+        webview.SAVE_DIALOG,
+        directory=os.path.expanduser("~"),
+        save_filename=filename,
     )
-    root.destroy()
 
     if not save_path:
         return JSONResponse({"cancelled": True})
+
+    # save_path có thể là tuple hoặc string tùy platform
+    if isinstance(save_path, (list, tuple)):
+        save_path = save_path[0]
 
     shutil.copy2(t["result_path"], save_path)
     return JSONResponse({"saved": save_path})
